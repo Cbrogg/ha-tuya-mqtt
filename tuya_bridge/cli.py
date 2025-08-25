@@ -10,9 +10,15 @@ from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from .client import TuyaClient, TuyaClientError
-from .models import DeviceCategory, DeviceConfig, ProtocolVersion
-from .scanner import DeviceDiscovery, NetworkScanner
+# Импорты для прямого запуска
+try:
+    from .client import TuyaClient, TuyaClientError
+    from .models import DeviceCategory, DeviceConfig, ProtocolVersion
+    from .scanner import DeviceDiscovery, TuyaNetworkScanner
+except ImportError:
+    from client import TuyaClient, TuyaClientError
+    from models import DeviceCategory, DeviceConfig, ProtocolVersion
+    from scanner import DeviceDiscovery, TuyaNetworkScanner
 
 # Настройка логирования
 logging.basicConfig(
@@ -54,21 +60,32 @@ def main(verbose: bool):
     default="3.3",
     help="Версия протокола Tuya",
 )
-@click.option("--max-workers", default=10, help="Максимальное количество потоков")
+@click.option("--max-workers", default=20, help="Максимальное количество потоков")
+@click.option("--method", type=click.Choice(["fast", "wizard", "manual"]), default="fast", help="Метод сканирования")
+@click.option("--no-cache", is_flag=True, help="Не использовать кеш")
 def scan(
-    ip: str | None, range: str | None, local_key: str, version: str, max_workers: int
+    ip: str | None, 
+    range: str | None, 
+    local_key: str, 
+    version: str, 
+    max_workers: int,
+    method: str,
+    no_cache: bool
 ):
     """Сканирование устройств Tuya в сети."""
-    if not ip and not range:
-        console.print("[red]Ошибка: Укажите --ip или --range[/red]")
+    if not ip and not range and method == "manual":
+        console.print("[red]Ошибка: Для manual метода укажите --ip или --range[/red]")
         sys.exit(1)
 
     protocol_version = ProtocolVersion(version)
+    use_cache = not no_cache
 
     console.print("[bold]Сканирование устройств Tuya[/bold]")
+    console.print(f"Метод: {method}")
     console.print(f"Протокол: {version}")
     console.print(f"Локальный ключ: {local_key[:8]}...")
     console.print(f"Максимум потоков: {max_workers}")
+    console.print(f"Использовать кеш: {'Да' if use_cache else 'Нет'}")
 
     if ip:
         console.print(f"IP адрес: {ip}")
@@ -78,7 +95,7 @@ def scan(
     console.print()
 
     # Создаем сканер
-    scanner = NetworkScanner(max_workers=max_workers, timeout=5)
+    scanner = TuyaNetworkScanner(max_workers=max_workers, timeout=3)
     discovery = DeviceDiscovery(scanner)
 
     with Progress(
@@ -89,12 +106,24 @@ def scan(
         task = progress.add_task("Сканирование...", total=None)
 
         try:
-            devices = discovery.discover_devices(
-                local_key=local_key,
-                version=protocol_version,
-                ip_range=range,
-                single_ip=ip,
-            )
+            if method == "manual":
+                # Ручное сканирование
+                devices = discovery.discover_devices(
+                    local_key=local_key,
+                    version=protocol_version,
+                    method="manual",
+                    use_cache=use_cache,
+                    ip_range=range,
+                    single_ip=ip,
+                )
+            else:
+                # Автоматическое сканирование
+                devices = discovery.discover_devices(
+                    local_key=local_key,
+                    version=protocol_version,
+                    method=method,
+                    use_cache=use_cache,
+                )
 
             progress.update(task, description="Обработка результатов...")
 
@@ -110,15 +139,24 @@ def scan(
     console.print(f"\n[bold green]Найдено устройств: {len(devices)}[/bold green]\n")
 
     table = Table(title="Обнаруженные устройства")
+    table.add_column("ID", style="cyan")
+    table.add_column("Имя", style="blue")
     table.add_column("IP", style="cyan")
     table.add_column("Категория", style="green")
     table.add_column("Версия", style="yellow")
     table.add_column("Datapoints", style="magenta")
+    table.add_column("MAC", style="dim")
 
     for device in devices:
         dps_count = len(device.get("dps", {}))
         table.add_row(
-            device["ip"], device["category"], device["version"], str(dps_count)
+            device.get("id", "N/A"),
+            device.get("name", "N/A"),
+            device["ip"], 
+            device["category"], 
+            device["version"], 
+            str(dps_count),
+            device.get("mac", "N/A")
         )
 
     console.print(table)
@@ -134,6 +172,200 @@ def scan(
             dps_table.add_row(str(dp_id), str(value))
 
         console.print(dps_table)
+
+
+@main.command()
+@click.option("--local-key", required=True, help="Локальный ключ для сканирования")
+@click.option(
+    "--version",
+    type=click.Choice(["3.1", "3.3", "3.4", "3.5"]),
+    default="3.3",
+    help="Версия протокола Tuya",
+)
+@click.option("--no-cache", is_flag=True, help="Не использовать кеш")
+def scan_fast(local_key: str, version: str, no_cache: bool):
+    """Быстрое сканирование сети с tinytuya.scan()."""
+    protocol_version = ProtocolVersion(version)
+    use_cache = not no_cache
+
+    console.print("[bold]Быстрое сканирование сети Tuya[/bold]")
+    console.print(f"Метод: fast (tinytuya.scan())")
+    console.print(f"Протокол: {version}")
+    console.print(f"Локальный ключ: {local_key[:8]}...")
+    console.print(f"Использовать кеш: {'Да' if use_cache else 'Нет'}")
+    console.print()
+
+    # Создаем сканер
+    scanner = TuyaNetworkScanner(max_workers=20, timeout=3)
+    discovery = DeviceDiscovery(scanner)
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Быстрое сканирование...", total=None)
+
+        try:
+            devices = discovery.discover_devices(
+                local_key=local_key,
+                version=protocol_version,
+                method="fast",
+                use_cache=use_cache,
+            )
+
+            progress.update(task, description="Обработка результатов...")
+
+        except Exception as e:
+            console.print(f"[red]Ошибка сканирования: {e}[/red]")
+            sys.exit(1)
+
+    if not devices:
+        console.print("[yellow]Устройства не найдены[/yellow]")
+        return
+
+    # Выводим результаты
+    console.print(f"\n[bold green]Найдено устройств: {len(devices)}[/bold green]\n")
+
+    table = Table(title="Обнаруженные устройства (быстрое сканирование)")
+    table.add_column("ID", style="cyan")
+    table.add_column("Имя", style="blue")
+    table.add_column("IP", style="cyan")
+    table.add_column("Категория", style="green")
+    table.add_column("Datapoints", style="magenta")
+    table.add_column("MAC", style="dim")
+
+    for device in devices:
+        dps_count = len(device.get("dps", {}))
+        table.add_row(
+            device.get("id", "N/A"),
+            device.get("name", "N/A"),
+            device["ip"], 
+            device["category"], 
+            str(dps_count),
+            device.get("mac", "N/A")
+        )
+
+    console.print(table)
+
+
+@main.command()
+@click.option("--local-key", required=True, help="Локальный ключ для сканирования")
+@click.option(
+    "--version",
+    type=click.Choice(["3.1", "3.3", "3.4", "3.5"]),
+    default="3.3",
+    help="Версия протокола Tuya",
+)
+@click.option("--no-cache", is_flag=True, help="Не использовать кеш")
+def scan_wizard(local_key: str, version: str, no_cache: bool):
+    """Детальное сканирование сети с tinytuya.wizard()."""
+    protocol_version = ProtocolVersion(version)
+    use_cache = not no_cache
+
+    console.print("[bold]Детальное сканирование сети Tuya[/bold]")
+    console.print(f"Метод: wizard (tinytuya.wizard())")
+    console.print(f"Протокол: {version}")
+    console.print(f"Локальный ключ: {local_key[:8]}...")
+    console.print(f"Использовать кеш: {'Да' if use_cache else 'Нет'}")
+    console.print()
+
+    # Создаем сканер
+    scanner = TuyaNetworkScanner(max_workers=20, timeout=3)
+    discovery = DeviceDiscovery(scanner)
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Детальное сканирование...", total=None)
+
+        try:
+            devices = discovery.discover_devices(
+                local_key=local_key,
+                version=protocol_version,
+                method="wizard",
+                use_cache=use_cache,
+            )
+
+            progress.update(task, description="Обработка результатов...")
+
+        except Exception as e:
+            console.print(f"[red]Ошибка сканирования: {e}[/red]")
+            sys.exit(1)
+
+    if not devices:
+        console.print("[yellow]Устройства не найдены[/yellow]")
+        return
+
+    # Выводим результаты
+    console.print(f"\n[bold green]Найдено устройств: {len(devices)}[/bold green]\n")
+
+    table = Table(title="Обнаруженные устройства (детальное сканирование)")
+    table.add_column("ID", style="cyan")
+    table.add_column("Имя", style="blue")
+    table.add_column("IP", style="cyan")
+    table.add_column("Категория", style="green")
+    table.add_column("Datapoints", style="magenta")
+    table.add_column("MAC", style="dim")
+    table.add_column("Product Key", style="dim")
+
+    for device in devices:
+        dps_count = len(device.get("dps", {}))
+        table.add_row(
+            device.get("id", "N/A"),
+            device.get("name", "N/A"),
+            device["ip"], 
+            device["category"], 
+            str(dps_count),
+            device.get("mac", "N/A"),
+            device.get("product_key", "N/A")
+        )
+
+    console.print(table)
+
+
+@main.command()
+def cache_info():
+    """Информация о кеше устройств."""
+    console.print("[bold]Информация о кеше устройств[/bold]")
+    
+    scanner = TuyaNetworkScanner()
+    discovery = DeviceDiscovery(scanner)
+    
+    cache_info = discovery.get_cache_info()
+    
+    if not cache_info["exists"]:
+        console.print("[yellow]Кеш не найден[/yellow]")
+        return
+    
+    info_table = Table(title="Информация о кеше")
+    info_table.add_column("Параметр", style="cyan")
+    info_table.add_column("Значение", style="green")
+    
+    info_table.add_row("Статус", "Существует")
+    info_table.add_row("Количество устройств", str(cache_info["device_count"]))
+    info_table.add_row("Возраст (часы)", f"{cache_info['age_hours']:.1f}")
+    info_table.add_row("Возраст (секунды)", f"{cache_info['age']:.0f}")
+    
+    console.print(info_table)
+
+
+@main.command()
+def cache_clear():
+    """Очистка кеша устройств."""
+    console.print("[bold]Очистка кеша устройств[/bold]")
+    
+    scanner = TuyaNetworkScanner()
+    discovery = DeviceDiscovery(scanner)
+    
+    try:
+        discovery.clear_cache()
+        console.print("[green]Кеш успешно очищен[/green]")
+    except Exception as e:
+        console.print(f"[red]Ошибка очистки кеша: {e}[/red]")
+        sys.exit(1)
 
 
 @main.command()
