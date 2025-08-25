@@ -1,0 +1,75 @@
+version: "1"
+bridge:
+  poll_interval_sec: 5
+  reconnect_backoff: [1, 2, 5, 10]
+  default_protocol_version: "3.3"
+  timeout_sec: 10
+  max_retries: 3
+
+devices:
+  - id: "3568130040f520e03695"
+    name: "Розетка"
+    ip: "192.168.1.50"
+    local_key: "<localKey>"
+    version: "3.3"
+    category: "pc"
+    mapping:
+      1:
+        code: "switch_1"
+        type: "bool"
+      19:
+        code: "cur_power"
+        type: "int"
+        unit: "W"
+      20:
+        code: "cur_voltage"
+        type: "int"
+        unit: "V"
+        scale: 10
+      21:
+        code: "cur_current"
+        type: "int"
+        unit: "mA"
+        scale: 1000
+
+  - id: "bf1910dd5aa1e887e7fyct"
+    name: "Выключатель 2ch"
+    ip: "192.168.1.51"
+    local_key: "<localKey>"
+    version: "3.3"
+    category: "tgq"
+    mapping:
+      1:
+        code: "switch_1"
+        type: "bool"
+      2:
+        code: "switch_2"
+        type: "bool"
+
+  - id: "light_device_12345"
+    name: "Умная лампа"
+    ip: "192.168.1.52"
+    local_key: "<localKey>"
+    version: "3.3"
+    category: "light"
+    mapping:
+      1:
+        code: "switch_1"
+        type: "bool"
+      2:
+        code: "brightness"
+        type: "int"
+        min_value: 0
+        max_value: 255
+      3:
+        code: "color_temp"
+        type: "int"
+        min_value: 0
+        max_value: 100
+      4:
+        code: "color_mode"
+        type: "enum"
+        enum_values:
+          "0": "white"
+          "1": "color"
+          "2": "scene"
