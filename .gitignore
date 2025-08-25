@@ -143,3 +143,6 @@ Thumbs.db
 config/
 *.local.yaml
 *.local.yml
+
+# Data files
+tuya-raw.json
